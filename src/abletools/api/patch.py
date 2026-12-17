@@ -1,5 +1,5 @@
 import abc
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 
 class PluginPatch(abc.ABC):
@@ -45,3 +45,17 @@ class PluginPatch(abc.ABC):
         :return: The modified VST3 hex string.
         """
         pass
+
+    def apply_controller(self, hex_data: str, metadata: Dict[str, Any]) -> Optional[str]:
+        """
+        Makes the VST3 controller state (Live's <ControllerState>) from the VST2 data. The result of apply() is the
+        processor state (<ProcessorState>).
+
+        Most plugins keep their whole state in the processor state, so by default the controller state is left empty.
+        Plugins whose VST2 version saves both states (e.g. ones built with the VST3 SDK's VST2 wrapper) need this.
+
+        :param hex_data: The original VST2 plugin data as a hex string.
+        :param metadata: Contextual data
+        :return: The VST3 controller state as a hex string, or None to leave it empty.
+        """
+        return None

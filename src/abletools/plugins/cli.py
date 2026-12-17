@@ -28,8 +28,10 @@ from abletools.utils.tui_utils import Style, clear_line, format_path, print_prog
 def add_commands(subparsers: Subparsers):
     parser = add_command(
         subparsers, "convert", convert_vst2_to_vst3,
-        help="Convert the VST2 plugins in a project to VST3 plugins.",
-        description="Converts a project from using VST2 plugins to using VST3 plugins (where available). "
+        help="Convert the VST2 plugins in a project to VST3 plugins (or Audio Units).",
+        description="Converts a project from using VST2 plugins to using VST3 plugins (where available). On macOS, "
+                    "VST2 plugins without a VST3 version are converted to their Audio Units instead, if their settings "
+                    "can be (use --no-au to keep them VST2). "
                     "The converted project is saved next to the original as '<name> (Converted <date>).als'. "
                     "Use --interactive to browse a folder of projects, see which ones were converted already "
                     "and choose which patches to use.",
@@ -55,13 +57,15 @@ def add_commands(subparsers: Subparsers):
     parser.add_argument(
         "--include-backups", action="store_true", help="When given a directory, also include the project files in backup folders.")
     parser.add_argument(
-        "-m", "--mode", type=ConversionMode, choices=list(ConversionMode), default=ConversionMode.NECESSARY, help="The conversion mode to use. The 'necessary' mode only converts a VST2 plugin if it is not found in the Live database, while the 'all' mode converts all VST2 plugins regardless of whether they are found in the Live database or not (installed VST2 plugins without a VST3 version are kept).")
+        "-m", "--mode", type=ConversionMode, choices=list(ConversionMode), default=ConversionMode.NECESSARY, help="The conversion mode to use. The 'necessary' mode only converts a VST2 plugin if it is not found in the Live database, while the 'all' mode converts all VST2 plugins regardless of whether they are found in the Live database or not (installed VST2 plugins without a VST3 or AU version are kept).")
+    parser.add_argument(
+        "--no-au", action="store_true", help="Only convert VST2 plugins to VST3, never to Audio Units (macOS). With --interactive, converting to Audio Units starts off turned off instead (press a to turn it on).")
 
     usage_parser = add_command(
         subparsers, "plugin-usage", show_plugin_usage,
         help="List the plugins your projects use, and which ones to install to convert them.",
         description="Lists every plugin used in your projects with its formats (VST2, VST3, AU) and whether each format "
-                    "is installed. Plugins whose VST3 versions you need to install to convert your projects come first, "
+                    "is installed. Plugins whose VST3 (or AU) versions you need to install to convert your projects come first, "
                     "in the order that lets the most projects be fully converted.",
         examples=["abletools plugin-usage ~/Music/Projects",
                   "abletools plugin-usage ~/Music/Projects --interactive"])
@@ -75,8 +79,9 @@ def add_commands(subparsers: Subparsers):
 
 def convert_vst2_to_vst3(args: Namespace):
     if is_process_running("Live"):
-        logging.error("Please close Ableton Live before running this command.")
-        return
+        # converting only reads the sets and writes new files next to them, so it is safe while Live is open
+        logging.warning(
+            "Ableton Live is running, so changes to sets that have not been saved in Live are not included.")
 
     patches = _load_patches(args)
     if patches is None:
@@ -90,7 +95,7 @@ def convert_vst2_to_vst3(args: Namespace):
         return
 
     options = ConversionOptions(
-        args.mode, args.include_plugins, args.ignore_plugins)
+        args.mode, args.include_plugins, args.ignore_plugins, allow_au=not args.no_au)
     try:
         if args.interactive or os.path.isdir(args.projpath):
             _browse_projects(args, patches, db, options)
@@ -106,13 +111,13 @@ def _convert_project_file(args: Namespace, patches: List[Tuple[PluginPatch, str,
     result = convert_project(Path(args.projpath), db, registry, options)
 
     installed = len([plan for plan in result.plans
-                     if plan.get_status(options.mode) == PluginStatus.INSTALLED])
+                     if plan.get_status(options) == PluginStatus.INSTALLED])
     if installed > 0:
         logging.info(
             f"Left {installed} installed VST2 plugins alone. Use '--mode all' to convert them too.")
     if len(result.kept) > 0:
         logging.info(
-            f"Kept {len(result.kept)} installed VST2 plugins that could not be converted to VST3.")
+            f"Kept {len(result.kept)} installed VST2 plugins that could not be converted to VST3{' or AU' if options.allow_au else ''}.")
 
 
 def _browse_projects(args: Namespace, patches: List[Tuple[PluginPatch, str, bool]], db: LivePluginDB, options: ConversionOptions):
@@ -137,7 +142,7 @@ def _browse_projects(args: Namespace, patches: List[Tuple[PluginPatch, str, bool
     browser = ConversionBrowser(args.projpath, plans, patches, db, options)
     root = browser.build()
     if browse:
-        tree_browser.browse_tree(root, f"Convert VST2 plugins to VST3 in {format_path(os.path.abspath(args.projpath))}",
+        tree_browser.browse_tree(root, f"Convert VST2 plugins to VST3 or AU in {format_path(os.path.abspath(args.projpath))}",
                                  filter_name="to convert only", actions=browser.get_actions(),
                                  on_check=lambda item: browser.refresh())
         return

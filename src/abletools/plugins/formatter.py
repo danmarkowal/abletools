@@ -11,16 +11,17 @@ from abletools.utils.tui_utils import Style, format_path, pluralize
 
 # the sections of the inventory: their heading, what they contain and their color
 SECTIONS: Dict[InventoryStatus, Tuple[str, str, Style]] = {
-    InventoryStatus.NEEDS_VST3: ("No VST3 version installed",
-                                 "install these to convert more projects, best first", Style.YELLOW),
+    InventoryStatus.NEEDS_VERSION: ("No VST3 version or AU installed",
+                                    "install these to convert more projects, best first", Style.YELLOW),
     InventoryStatus.MISSING: ("Not installed", "used as VST3 or AU", Style.RED),
-    InventoryStatus.CONVERTIBLE: ("Ready to convert", "used as VST2, VST3 version installed", Style.GREEN),
+    InventoryStatus.CONVERTIBLE: ("Ready to convert", "used as VST2, VST3 version (or AU) installed", Style.GREEN),
     InventoryStatus.OK: ("No conversion needed", "only used as VST3 or AU", Style.DIM),
 }
 
 
 class InventoryFormatter:
-    """Builds a tree of the plugins used across projects, grouped by what has to be done to convert the projects to VST3."""
+    """Builds a tree of the plugins used across projects, grouped by what has to be done to convert the projects' VST2
+    plugins (to VST3, or to their Audio Units if they have no VST3 version)."""
 
     def __init__(self, inventory: Inventory, project_path: str):
         self.inventory = inventory
@@ -36,7 +37,7 @@ class InventoryFormatter:
             if len(plugins) == 0:
                 continue
             needs_install = status in (
-                InventoryStatus.NEEDS_VST3, InventoryStatus.MISSING)
+                InventoryStatus.NEEDS_VERSION, InventoryStatus.MISSING)
             sections.append(TreeItem(heading, status=pluralize(len(plugins), "plugin"), note=description,
                                      children=[self._build_plugin_item(
                                          plugin) for plugin in plugins],
@@ -56,7 +57,7 @@ class InventoryFormatter:
             PluginFormat.VST2) is False
         projects = len(plugin.get_all_projects())
 
-        if plugin.status == InventoryStatus.NEEDS_VST3:
+        if plugin.status == InventoryStatus.NEEDS_VERSION:
             note = f"blocks {pluralize(len(plugin.blocked_projects), 'project')}"
             if plugin.unblocks > 0:
                 note += f" · +{plugin.unblocks:,} fully convertible"
@@ -70,6 +71,8 @@ class InventoryFormatter:
             note = f"{' and '.join(missing)} not installed · in {pluralize(projects, 'project')}"
         elif plugin.status == InventoryStatus.CONVERTIBLE:
             note = f"in {pluralize(projects, 'project')}"
+            if plugin.converts_to == PluginFormat.AU:
+                note += " · converts to AU (no VST3 version)"
             if vst2_missing:
                 note += " · VST2 not installed, converting fixes it"
             if len(plugin.failing_projects) > 0:
@@ -87,7 +90,7 @@ class InventoryFormatter:
                     for format in formats]
         return TreeItem(plugin.name, status="/".join(str(format) for format in formats), style=style, note=note,
                         children=children, flagged=plugin.status in (
-                            InventoryStatus.NEEDS_VST3, InventoryStatus.MISSING),
+                            InventoryStatus.NEEDS_VERSION, InventoryStatus.MISSING),
                         details=lambda: self._get_plugin_details(plugin))
 
     def _build_project_item(self, project: str, plugin: PluginSummary) -> TreeItem:
@@ -105,15 +108,16 @@ class InventoryFormatter:
                                     f"{pluralize(self.project_count, 'project')}.", Style.DEFAULT)]
         if len(inventory.vst2_projects) > 0:
             lines.append((f"{len(inventory.convertible_projects):,} of the {pluralize(len(inventory.vst2_projects), 'project')} "
-                          f"with VST2 plugins can be fully converted to VST3. The other {blocked:,} use at least one "
-                          "plugin without an installed VST3 version.", Style.DEFAULT))
+                          f"with VST2 plugins can be fully converted (to VST3, or to Audio Units for plugins without a "
+                          f"VST3 version). The other {blocked:,} use at least one plugin without an installed VST3 "
+                          "version or Audio Unit to convert to.", Style.DEFAULT))
         lines += [("", Style.DEFAULT),
-                  ("Plugins under 'No VST3 version installed' are in the order to install them in: each one lets the most "
+                  ("Plugins under 'No VST3 version or AU installed' are in the order to install them in: each one lets the most "
                    "extra projects be fully converted, together with the ones above it ('+N fully convertible').", Style.DEFAULT)]
         if not inventory.has_audio_units:
             lines += [("", Style.DEFAULT),
-                      ("Live's plugin database has no Audio Units, so it can't be told whether AU plugins are installed. "
-                       "Audio Units may be turned off in Live's settings.", Style.DIM)]
+                      ("No Audio Units were found (they only exist on macOS), so it can't be told whether AU plugins "
+                       "are installed.", Style.DIM)]
         unreadable = [project for project in inventory.projects
                       if project.error is not None]
         if len(unreadable) > 0:
@@ -126,13 +130,16 @@ class InventoryFormatter:
     def _get_section_details(self, status: InventoryStatus) -> List[DetailLine]:
         heading, _, _ = SECTIONS[status]
         explanations = {
-            InventoryStatus.NEEDS_VST3: "These plugins are used as VST2 but have no installed VST3 version, so the projects using "
-                                        "them can't be fully converted to VST3. If a plugin has a VST3 version, install it, starting "
-                                        "at the top of the list. If it doesn't, converting in 'all' mode keeps the installed VST2 version.",
+            InventoryStatus.NEEDS_VERSION: "These plugins are used as VST2 but have no installed VST3 version (or Audio Unit that "
+                                           "their settings can be converted for), so the projects using them can't be fully "
+                                           "converted. If a plugin has a VST3 version (or, on macOS, an Audio Unit), install it, "
+                                           "starting at the top of the list. If it doesn't, converting in 'all' mode keeps the "
+                                           "installed VST2 version.",
             InventoryStatus.MISSING: "These plugins are used as VST3 or AU, but that format isn't installed, so the projects "
                                      "using them can't load them.",
-            InventoryStatus.CONVERTIBLE: "These plugins are used as VST2 and their VST3 versions are installed, so "
-                                         "'abletools convert' can replace them.",
+            InventoryStatus.CONVERTIBLE: "These plugins are used as VST2 and their VST3 versions are installed (or, for "
+                                         "plugins without a VST3 version, Audio Units that their settings can be converted "
+                                         "for), so 'abletools convert' can replace them.",
             InventoryStatus.OK: "These plugins are only used as VST3 or AU, so they don't need converting.",
         }
         return [(heading, Style.BOLD), ("", Style.DEFAULT), (explanations[status], Style.DEFAULT)]
@@ -161,15 +168,15 @@ class InventoryFormatter:
         projects = len(plugin.get_all_projects())
         vst2_missing = plugin.installed.get(
             PluginFormat.VST2) is False and PluginFormat.VST2 in plugin.projects
-        if plugin.status == InventoryStatus.NEEDS_VST3:
-            text = f"If it has a VST3 version, install it to be able to convert the {pluralize(len(plugin.blocked_projects), 'project')} " \
-                "that use it as VST2."
+        if plugin.status == InventoryStatus.NEEDS_VERSION:
+            text = f"If it has a VST3 version (or an Audio Unit), install it to be able to convert the " \
+                f"{pluralize(len(plugin.blocked_projects), 'project')} that use it as VST2."
             if plugin.unblocks > 0:
                 text += f" Together with the plugins above it in the list, that lets {plugin.unblocks:,} more " \
-                    "projects be fully converted to VST3."
+                    "projects be fully converted."
             else:
                 text += " On its own (with the plugins above it) that doesn't fully convert any more projects, because " \
-                    "they also use other plugins without a VST3 version."
+                    "they also use other plugins without a VST3 version (or Audio Unit)."
             if vst2_missing:
                 text += " The VST2 version isn't installed either, so these projects can't load it right now."
             lines.append((text, Style.YELLOW))
@@ -177,7 +184,10 @@ class InventoryFormatter:
             lines.append(
                 (f"Install it so that the {pluralize(projects, 'project')} using it can load it.", Style.RED))
         elif plugin.status == InventoryStatus.CONVERTIBLE:
-            text = "The VST3 version is installed, so 'abletools convert' can replace the VST2 version."
+            text = "The VST3 version is installed, so 'abletools convert' can replace the VST2 version." \
+                if plugin.converts_to != PluginFormat.AU else \
+                "It has no VST3 version, but its Audio Unit is installed, so 'abletools convert' can replace the VST2 " \
+                "version with it (use --no-au to keep it VST2)."
             if vst2_missing:
                 text += " The VST2 version isn't installed, so the projects using it need converting before they can load it."
             lines.append((text, Style.GREEN))
@@ -201,10 +211,12 @@ class InventoryFormatter:
                 ("This project has no VST2 plugins, so it doesn't need converting.", Style.DEFAULT))
         elif len(blockers) == 0:
             lines.append(
-                ("Every VST2 plugin in this project has an installed VST3 version, so it can be fully converted.", Style.GREEN))
+                ("Every VST2 plugin in this project has an installed VST3 version (or Audio Unit), so it can be fully "
+                 "converted.", Style.GREEN))
         else:
             lines.append(
-                (f"Can't be fully converted until these plugins have VST3 versions ({len(blockers):,}):", Style.YELLOW))
+                (f"Can't be fully converted until these plugins have VST3 versions or Audio Units ({len(blockers):,}):",
+                 Style.YELLOW))
             lines += [(f"  {name}", Style.DEFAULT) for name in blockers]
         return lines
 

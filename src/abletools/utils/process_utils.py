@@ -40,6 +40,26 @@ def reveal_in_file_manager(path: str):
                    stderr=subprocess.DEVNULL)
 
 
+# Launch Services knows every version of Live by this bundle id
+LIVE_BUNDLE_ID = "com.ableton.live"
+
+
+def open_in_live(path: str):
+    """Opens a Live set in Ableton Live: on macOS in the Live that is running (or the newest one installed), on
+    Windows in the app that opens .als files. Live asks whether to save the set it has open, if it has changes.
+
+    :raises OSError: If the set can't be opened, e.g. because Live isn't installed.
+    """
+    if sys.platform == "win32":
+        os.startfile(path)
+        return
+    if sys.platform != "darwin":
+        raise OSError("Ableton Live only runs on macOS and Windows.")
+    result = subprocess.run(["open", "-b", LIVE_BUNDLE_ID, path], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise OSError(result.stderr.strip() or "Ableton Live could not be opened.")
+
+
 def map_in_processes[T, R](func: Callable[[T], R], items: Collection[T], on_process: Optional[Callable[[int, int], None]] = None) -> List[R]:
     """Calls a function on each item using all CPU cores. The results are in the order they finished in.
 
