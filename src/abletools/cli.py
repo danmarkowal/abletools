@@ -1,6 +1,7 @@
 import logging
 import sys
 
+import abletools.harness.cli as harness
 import abletools.plugins.cli as plugins
 import abletools.projects.cli as projects
 import abletools.samples.cli as samples
@@ -22,6 +23,7 @@ def main(argv: Optional[Sequence[str]] = None):
     samples.add_commands(subparsers)
     plugins.add_commands(subparsers)
     projects.add_commands(subparsers)
+    harness.add_commands(subparsers)
 
     args = parser.parse_args(argv)
     if args.command is None:

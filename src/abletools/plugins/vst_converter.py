@@ -96,13 +96,20 @@ class VstPresetConverter(XMLConverter):
         # TODO: Add <DeviceType>
 
         # Add <ProcessorState>
-        plugin_data = VstPluginDataConverter(self.ctx).convert(
-            find_not_null(root, "Buffer"))
+        buffer = find_not_null(root, "Buffer")
+        plugin_data = VstPluginDataConverter(self.ctx).convert(buffer)
         format_long_text_element(plugin_data)
         vst3_preset.append(plugin_data)
 
-        # Add <ControllerState> (IDK whether this is supposed to have any contents)
-        vst3_preset.append(etree.Element("ControllerState"))
+        # Add <ControllerState>, which is empty unless a patch says otherwise (most plugins keep their whole state in
+        # the processor state)
+        controller_state = etree.Element("ControllerState")
+        controller_data = self.ctx.patch_registry.apply_controller_patch(
+            "".join((buffer.text or "").split()), self.ctx.metadata)
+        if controller_data:
+            controller_state.text = controller_data
+            format_long_text_element(controller_state)
+        vst3_preset.append(controller_state)
 
         # Second set of common tags
         copy_tags(root, vst3_preset, self.SAME_TAGS_2)

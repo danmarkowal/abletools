@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Sequence, Tuple
 
 
-from abletools.utils.process_utils import FILE_MANAGER_NAME, reveal_in_file_manager
+from abletools.utils.process_utils import FILE_MANAGER_NAME, open_in_live, reveal_in_file_manager
 from abletools.utils.tree import DetailLine, TreeItem, TreeRow, flatten, get_children, get_display_name, get_name_width
 from abletools.utils.tui_utils import Style, clip, text_width
 
@@ -25,6 +25,9 @@ MIN_HEIGHT = 10
 ESCAPE = 27
 TAB = 9
 ENTER_KEYS = (10, 13)
+# opens the selected Live set in Live ('l' moves right, like the arrow key)
+OPEN_IN_LIVE_KEY = "L"
+LIVE_SET_SUFFIX = ".als"
 
 
 @dataclass
@@ -151,6 +154,8 @@ class TreeBrowser:
             self._refresh_rows(self._selected())
         elif key == ord("o"):
             self._reveal()
+        elif key == ord(OPEN_IN_LIVE_KEY):
+            self._open_in_live()
         elif self._find_action(key) is not None:
             self._run_action(self._find_action(key))
         elif key == ord(" ") and self._selected().checked is not None:
@@ -268,6 +273,30 @@ class TreeBrowser:
         reveal_in_file_manager(path)
         self.message = f"Revealed in {FILE_MANAGER_NAME}."
 
+    def get_live_set(self, item: TreeItem) -> Optional[str]:
+        """Returns the Live set an item is, or belongs to (e.g. a plugin or sample listed in a project), if any."""
+        current: Optional[TreeItem] = item
+        while current is not None:
+            if current.path is not None and current.path.lower().endswith(LIVE_SET_SUFFIX):
+                return current.path
+            current = self._parents.get(id(current))
+        return None
+
+    def _open_in_live(self):
+        path = self.get_live_set(self._selected())
+        if path is None:
+            self.message = "Select a project to open it in Live."
+            return
+        if not os.path.exists(path):
+            self.message = "This set no longer exists."
+            return
+        try:
+            open_in_live(path)
+        except OSError as e:
+            self.message = f"Could not open the set in Live: {e}"
+            return
+        self.message = f"Opened '{os.path.basename(path)}' in Live."
+
     def _refresh_rows(self, selected: Optional[TreeItem] = None):
         """Flattens the tree again after it changed, keeping the selected item (or its closest visible ancestor) selected."""
         self.rows = flatten(self.root, self.flagged_only)
@@ -383,6 +412,8 @@ class TreeBrowser:
         if self.filter_name is not None:
             hints.append(
                 ("f", "show all" if self.flagged_only else self.filter_name))
+        if self.get_live_set(item) is not None:
+            hints.append((OPEN_IN_LIVE_KEY, "open in Live"))
         if item.path is not None:
             hints.append(("o", f"show in {FILE_MANAGER_NAME}"))
         hints.append(("q", "quit"))

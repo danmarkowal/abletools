@@ -5,7 +5,7 @@ import struct
 
 
 from pathlib import Path
-from typing import Any, Optional, Tuple, Union
+from typing import Any, List, Optional, Tuple, Union
 from uuid import UUID
 
 
@@ -269,6 +269,34 @@ WHERE p.dev_identifier LIKE ?
         cursor.execute("SELECT 1 FROM plugins WHERE dev_identifier LIKE ? AND name = ?",
                        (f"device:{format}:%", name))
         return cursor.fetchone() is not None
+
+    def list_plugins(self, format: str) -> List[Tuple[str, str, str, str, str, str]]:
+        """Returns every enabled plugin of a format (e.g. 'vst', 'vst3' or 'au') as
+        (device id, name, vendor, version, module path, subcategories), once per device id."""
+        if not self.connection:
+            raise PluginDBError(
+                "Cannot query database as connection is not open.")
+
+        query = """
+SELECT DISTINCT
+    p.dev_identifier,
+    p.name,
+    COALESCE(p.vendor, ''),
+    COALESCE(p.version, ''),
+    COALESCE(pm.path, ''),
+    COALESCE(p.subcategories, '')
+FROM plugins p
+LEFT JOIN plugin_modules pm
+    ON p.module_id = pm.module_id
+WHERE p.dev_identifier LIKE ?
+  AND p.enabled = 1
+GROUP BY p.dev_identifier
+ORDER BY p.name
+""".strip()
+
+        cursor = self.connection.cursor()
+        cursor.execute(query, (f"device:{format}:%",))
+        return cursor.fetchall()
 
     def close_connection(self) -> None:
         if self.connection:
